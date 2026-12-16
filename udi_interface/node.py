@@ -51,16 +51,35 @@ class Node(object):
         """
 
     def updateDrivers(self, drivers):
-        self.drivers = deepcopy(drivers)
+        """
+        Called by the interface when PG3 sends back stored node data from its
+        database (via the getAll/config response). Only uom is synced — not
+        value — because the stored value is stale (from the previous run) and
+        should not suppress setDriver reports on startup. This function is
+        only called during startup, not by query.
+        """
+        for drv in drivers:
+            for d in self.drivers:
+                if d['driver'] == drv['driver']:
+                    d['uom'] = drv['uom']
 
     def _updateDrivers(self, poly, address, init=True):
+        """
+        Called during Node.__init__ to sync driver defaults from the PG3
+        database before the node server's start() runs. Only uom is synced —
+        not value — because the stored value is from the previous run. Leaving
+        value at its class default ensures the first setDriver call after
+        startup always reports to Polyglot, regardless of what the plugin sets.
+        setDriver itself updates the in-memory value after each call, so
+        subsequent duplicate values are correctly suppressed from that point on.
+        This function is only called during startup, not by query.
+        """
         db_drivers = poly.db_getNodeDrivers(address)
         try:
             for drv in db_drivers:
                 for d in self.drivers:
                     if 'driver' in drv and d['driver'] == drv['driver']:
-                        NLOGGER.debug(f"Update {address} default {d['driver']} to {drv['value']} / {drv['uom']}")
-                        d['value'] = drv['value']
+                        NLOGGER.debug(f"Update {address} default {d['driver']} uom to {drv['uom']}")
                         d['uom'] = drv['uom']
         except Exception as e:
             NLOGGER.error(f'Failed to update driver default values for node {address} of drv={drv}: {e}',exc_info=True)
