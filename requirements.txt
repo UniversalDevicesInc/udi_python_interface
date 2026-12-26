@@ -2,4 +2,8 @@ paho-mqtt>=2.1.0
 markdown2>=2.3.5
 netifaces
 requests
-pyisy<3.0.0
+# Default install stays on PyISY 2 so plugins that only list udi_interface
+# keep working. A converting plugin upgrades to PyISY 3 in install.sh after
+# this file is installed; putting pyisy>=3 in the same requirements.txt
+# conflicts with this pin.
+pyisy >2.0, != 2.1.5, <3.0.0

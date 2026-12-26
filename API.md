@@ -469,11 +469,14 @@ The ISY class is used to communicate directly with the ISY.  When you
 create an ISY class object in your node server, the class will take care
 of authenticating and connecting to the ISY for you.
 
-The class has two
+The class has these
 methods available:
 
 * __ISY.cmd(rest\_command)__  Send a rest command to the ISY and get a response.  
-* __ISY.pyisy()__             Create a __pyisy__ instance that connects to the ISY
+* __ISY.pyisy()__             Create a sync __pyisy__ instance that connects to the ISY. On PyISY 2 this is the native client. On PyISY 3 this is a sync facade over the asyncio client.  
+* __await ISY.pyisy\_async(use\_websocket=True)__  Create a native PyISY 3 client. Requires PyISY 3 and a running asyncio loop. Does not start the event stream.
+
+See [PYISY3.md](PYISY3.md) for the PyISY 2 / 3 conversion guide.
 
 **Examples:**
 
@@ -502,9 +505,12 @@ and "unauthorized" flags.
 When credentials have been received, valid will be True.
 If we have received the information from ISY, but owner have allowed access, unauthorized will be True.
 
-When calling isy.cmd() or isy.pyisy(), you may get these errors:
+When calling isy.cmd(), isy.pyisy(), or isy.pyisy_async(), you may get these errors:
 PermissionError: If owner did not allow ISY access
 RuntimeError: If we have not yet received ISY credentials from PG3
+RuntimeError: If pyisy_async() is called while PyISY 2 is installed
+
+`udi_interface` keeps the default install on PyISY 2 (`pyisy<3`). Plugins that list only `udi_interface` stay on 2.x. A plugin that opts into PyISY 3 uses `udi_interface>=3.5.0` and upgrades `pyisy` to `>=3.8,<4` after the normal requirements install. See [PYISY3.md](PYISY3.md).
 
 ### Creating nodes
 

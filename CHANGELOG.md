@@ -1,5 +1,14 @@
 # **Changelog for PG3 Python Interface**
 
+### 3.5.0
+- Support PyISY 2.x and 3.x from `udi_interface.ISY`
+- Keep `isy.pyisy()` as the sync entry: native client on PyISY 2, sync facade on PyISY 3
+- Add `await isy.pyisy_async()` for native PyISY 3
+- Lazy-import PyISY on first `ISY()` use; `udi_interface` still installs `pyisy`
+- Keep the default `pyisy` install on 2.x (`<3`) so plugins that only list `udi_interface` stay on PyISY 2
+- Runtime still supports PyISY 3 when a converting plugin upgrades `pyisy` after install
+- Add `PYISY3.md` conversion guide for plugin developers
+
 ### 3.4.10
 - Added handling of polyglot.FILES events sent from eisy-ui file manager
 

@@ -2,6 +2,8 @@
 
 This is the PG3 interface API module that is portable to be imported into your Python 3.11+ based NodeServers.
 
+IoX access via `udi_interface.ISY` supports PyISY 2.x and 3.x. See [PYISY3.md](PYISY3.md) before changing a plugin's `pyisy` pin.
+
 ### Installation
 
 Pip > 9 should be installed. This typically isn't the case, so you will have to upgrade Pip first.
