@@ -102,6 +102,8 @@ The list of drivers defines the node statuses, the uom, and contains the value.
 * __self.query()__ which is called when we get a query request (Override this to fetch live data).  
 * __self.status()__ which is called when we get a status request for this node.  
 * __self.delNode()__ which will remove the node from Polyglot and the ISY.  
+* __self.rename(new_name)__ rename the node to new_name.  
+
 
 ### The controller node
 
@@ -163,6 +165,7 @@ The following event_id's are defined:
   * ISY               - Subscribe to ISY info data
   * CONFIGDONE        - Subscribe to initial configuration data sent event
   * DISCOVER          - Subscribe to user initiated device discovery event  
+  * OAUTH             - Subscribe to oauth token authentication data events 
 
 
 The data events will send the specific type of data, when that data changes in PG3.  For example, when the user changes a custom parameter, the CUSTOMPARAMS event will be published with the current (changed) custom parameter data.
@@ -209,6 +212,7 @@ Event handler prototypes:
  NSINFO            def handler(node_servers_info)
  CONFIGDONE        def handler()
  DISCOVER          def handler()
+ OAUTH             def handler(token_data)
 ```
 #### The Interface class variables
 
@@ -218,7 +222,7 @@ the Custom class API.
 
 #### The Interface class methods
 
-__start()__, to initiate the MQTT connection and start communicating with Polyglot.
+__start(version="x.x.x")__, to initiate the MQTT connection and start communicating with Polyglot. the version is passed when requesting configuration from PG3. By default, the version string will be read from the server.JSON file.
 
 __stop()__, to stop the MQTT connection.  This will be automatically called if Polyglot sends a stop command and the node server has not subscribed to the STOP event.  If the node server has subscribed to the STOP event, it is the node server's responsibility to call the interface.stop() method.
 
@@ -265,11 +269,60 @@ for n in poly.nodes():
         n.query()
 ```
 
-__db_getNodeDrivers(address)__ gets the drivers for the specified node from the PG3 database. These are not the class objects.  The address parameter is optional.  If it is not specified or the address doesn't match anyting in the list, the entire array of nodes saved in the database is returned.
+__getDriversFromDb(address=None)__ Get either a driver list or node list from the PG3 database.  If an address is specified, this returns the driver list for that address.  If an array of addresses is specified, it will return a list with those specific nodes.  If None is specified, it returns the entire node list.
+
+The information returned is exactly what is stored in the PG3 database. Some of the data is specific to PG3 and is subject to change in future versions of PG3. Below are the fields of each list with notes on which are subject to change.
+
+drivers List
+```python
+[
+ { 
+   id,           # Internal, subject to change
+   uuid,         # Internal, subject to change
+   profileNum,   # Internal, subject to change
+   address,    
+   driver, 
+   value, 
+   uom, 
+   timeAdded,    # Internal, subject to change
+   timeModified, # Internal, subject to change
+   dbVersion     # Internal, subject to change
+ },
+]
+```
+
+node list
+```python
+[
+ { 
+   id,           # Internal, subject to change
+   uuid,         # Internal, subject to change
+   profileNum,   # Internal, subject to change
+   address,
+   name,
+   nodeDefId,
+   nls,
+   hint,
+   controller,
+   primaryNode,
+   private,
+   isPrimary,
+   enabled,
+   timeAdded,    # Internal, subject to change
+   timeModified, # Internal, subject to change
+   dbVersion     # Internal, subject to change
+   [list of drivers (see above)]
+ },
+]
+```
+
+__db_getNodeDrivers(address=None)__ deprecated, use getDriversFromDb(address=None) instead.
+
+__getNodeNameFromDb(address)__ return the name of the node with the specified address from the data stored in the PG3 database.  This can be used to check if the node server needs to change/rename the node.
 
 __delNode(node)__ Allows you to delete the node specified. You need to pass the actual node. Alternatively, you can use delNode() directly on the node itself, which has the same effect.
 
-__db_getNodeDrivers(address)__ returns the array of drivers, as saved in the PG3 database, for the specified address.  This is primarily used by the node class during node initialization but is available to node server.
+__renameNode(address, name)__ Allows you to rename the node specified. Alternatively, you can use rename() directly on the node itself, which has the same effect.
 
 __updateProfile()__, Sends the latest profile to ISY from the profile folder.
 
@@ -288,6 +341,9 @@ if os.path.isfile(configurationHelp):
 	poly.setCustomParamsDoc(cfgdoc)
 ```
 
+__getValidName(name)__ Remove characters that are considered illegal for node noames. 
+
+__getValidAddress(address)__ Remove characters that are considered illegal for node address.
 
 * __send()__ send a message to Polyglot directly.
 * __restart()__ allows you to self restart the NodeServer.

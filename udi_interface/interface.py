@@ -63,6 +63,7 @@ class pub(object):
          'custom_typed_data',
          'node_server_info',
          'discover',
+         'oauth',
          ]
 
     topics = {}
@@ -148,6 +149,7 @@ class Interface(object):
     CUSTOMTYPEDDATA   = 16
     NSINFO            = 17
     DISCOVER          = 18
+    OAUTH             = 19
 
     """
     Polyglot Interface Class
@@ -215,6 +217,8 @@ class Interface(object):
         """ persistent storage for Notices """
         self.Notices = Custom(self, 'notices')
 
+        LOGGER.info('Initialization received from Polyglot V3 {}  [ISY: {}, Slot: {}]'.format(self.pg3init['pg3Version'], self.pg3init['isyVersion'], self.pg3init['profileNum']))
+
         try:
             self.network_interface = self.getNetworkInterface()
             LOGGER.info('Connect: Network Interface: {}'.format(
@@ -268,6 +272,10 @@ class Interface(object):
                     self._mqttc.reconnect()
 
             self.subscribed = True
+        elif rc == 2: 
+            # Incorrect identifier, nothing to do but exit
+            LOGGER.error("MQTT Failed to connect, invalid identifier")
+            os._exit(2)
         else:
             LOGGER.error("MQTT Failed to connect. Result code: " + str(rc))
 
@@ -293,7 +301,7 @@ class Interface(object):
                          'config', 'customdata', 'customparams', 'notices',
                          'getIsyInfo', 'getAll', 'setLogLevel',
                          'customtypeddata', 'customtypedparams', 'getNsInfo',
-                         'discover', 'nsdata', 'setController']
+                         'discover', 'nsdata', 'setController', 'oauth']
 
             parsed_msg = json.loads(msg.payload.decode('utf-8'))
             #LOGGER.debug('MQTT Received Message: {}: {}'.format(msg.topic, parsed_msg))
@@ -361,6 +369,8 @@ class Interface(object):
                     LOGGER.info('customparamsdoc response')
                 elif key == 'setLogLevelList':
                     LOGGER.info('setLogList response {}'.format(parsed_msg[key]))
+                elif key == 'renamenode':
+                    LOGGER.info('renamenode response {}'.format(parsed_msg[key]))
                 else:
                     LOGGER.error(
                         'Invalid command received in message from PG3: \'{}\' {}'.format(key, parsed_msg[key]))
@@ -382,6 +392,12 @@ class Interface(object):
         :param mqttc: The client instance for this callback
         :param userdata: The private userdata for the mqtt client. Not used in Polyglot
         :param rc: Result code of connection, 0 = Graceful, anything else is unclean
+          0: Connection successful.
+          1: Connection refused – incorrect protocol version.
+          2: Connection refused – invalid client identifier.
+          3: Connection refused – server unavailable.
+          4: Connection refused – bad username or password.
+          5: Connection refused – not authorised.
         """
         self.connected = False
         if rc != 0:
@@ -393,6 +409,7 @@ class Interface(object):
                 template = "An exception of type {0} occured. Arguments:\n{1!r}"
                 message = template.format(type(ex).__name__, ex.args)
                 LOGGER.exception("MQTT Connection error: " + message)
+                os._exit(2)
         else:
             LOGGER.info("MQTT Graceful disconnection.")
 
@@ -542,9 +559,6 @@ class Interface(object):
         self._nodes[address] = node properties from config
         self.nodes_internal[address] = a node object?
                       - Added by addNode() or updateNode()
-                      - addNode will copy driver values from _nodes and
-                        replace the default values before sending to core
-                        that's really the only thing _nodes is used for.
 
         """
         # update our internal _nodes list.
@@ -615,6 +629,25 @@ class Interface(object):
         # start has finished. Do we know which one this is?
         pub.publish(self.STARTDONE, None, address)
 
+    '''
+    the _parseInput loop pulls messages from the incoming queue and 
+    processes them.  For messages that only generate events, those
+    events are published using separate threads to prevent any node
+    server event handler from blocking this process.  However, if 
+    other calls to the node server don't return, those will block
+    processing of messages which is not a good thing. 
+
+    Is it possible to do each message processing in it's own thread?
+    What kind of locking issues would we run into?  This would mainly
+    mean separating out the loop from processing like:
+       while True:
+          msg = self.inQueue.get()
+              Thread(target=self._processMsg, args=[msg]).start()
+    
+    Messages can be single {key:value} type messages or an array
+    of [{key:value}...] messages.  Should process each message in
+    the array separately too.
+    '''
     def _parseInput(self):
         while True:
             input = self.inQueue.get()
@@ -706,6 +739,8 @@ class Interface(object):
             pub.publish(self.NSINFO, None, item)
         elif key == 'discover':
             pub.publish(self.DISCOVER, None)
+        elif key == 'oauth':
+            pub.publish(self.OAUTH, None, item)
         elif key == 'getAll':
             """
             This is one of the first messages we get from Polyglot.
@@ -755,6 +790,8 @@ class Interface(object):
         elif key == 'command':
             if item['address'] in self.nodes_internal:
                 try:
+                    # FIXME: should we run this in a thread? it's bad if the
+                    # node server blocks here.
                     self.nodes_internal[item['address']].runCmd(item)
                 except (Exception) as err:
                     LOGGER.error('_parseInput: failed {}.runCmd({}) {}'.format(
@@ -839,12 +876,17 @@ class Interface(object):
     Methods below are callable by the nodeserver proper and are considered
     to be API.
     """
-    def start(self):
+    def start(self, version=None):
         """ Initiate the MQTT connection and start communication with Polyglot """
         for _, thread in self._threads.items():
             thread.start()
 
         self._get_server_data()
+
+        # Tell PG3 our version
+        if version:
+            self.serverdata['version'] = version
+
 
     def ready(self):
         """
@@ -852,7 +894,7 @@ class Interface(object):
         asking PG3 for the info we need.
         """
         LOGGER.debug('Asking PG3 for config/getAll now')
-        self.send({'config': {}}, 'system')
+        self.send({'config': {"version":self.serverdata["version"]}}, 'system')
         self.send({'getAll': {}}, 'custom')
         self.send({'getNsInfo': {}},'system')
 
@@ -866,6 +908,10 @@ class Interface(object):
 
         :param node: Dictionary of node settings. Keys: address, name, node_def_id, primary, and drivers are required.
         """
+        if node.address in self._nodes and self._nodes[node.address]['name'] != node.name:
+            LOGGER.warning("addNode(): Cannot be used to change the node's name")
+            node.name = self._nodes[node.address]['name']
+
         LOGGER.info('Adding node {}({}) [{}]'.format(node.name, node.address, node.private))
         message = {
             'addnode': [{
@@ -879,8 +925,9 @@ class Interface(object):
             }]
         }
         self.send(message, 'command')
-        self._nodes[node.address] = node
         self.nodes_internal[node.address] = node
+
+        # TODO: do we update self._nodes? 
 
         if conn_status is not None:
             self.setController(node.address, conn_status)
@@ -897,25 +944,82 @@ class Interface(object):
         """ Returns a copy of the last config received. """
         return self.config
 
-    def db_getNodeDrivers(self, addr = ''):
+    def db_getNodeDrivers(self, addr = None):
         """
         Returns a list of nodes or a list of drivers that were saved in the
-        database.  If an address is specified, return the drivers for that
-        node, otherwise, return the list of nodes.
+        database.  
+         If an address is specified, return the drivers for that node.
+         If an array of addresses is specified, return the matching array of
+           nodes.
+         If addr == None, return the entire list of nodes.
+
+        document what is returned here and in the API doc!
+
+        driver array [
+           {id, uuid, profileNum, address, driver, value, uom, timeAdded,
+            timeModified, dbVersion},
+        ]
+
+        node array [
+           {id, uuid, profileNum, address, name, nodeDefId, nls, hint,
+            controller, primaryNode, private, isPrimary, enabled, timeAdded,
+            timeModified, dbVersion [drivers]},
+        ]
         """
         nl = []
         try:
-            if 'nodes' in self.config:
-                nl = self.config['nodes'] # an array of nodes
-                for n in nl:
-                    if n['address'] == addr:
-                        return n['drivers']  # this is an array
+            if type(addr) == list:
+                for n in self._nodes:
+                    if n in addr:
+                        nl.append(self._nodes[n])
+            elif addr != None and addr != '':
+                for n in self._nodes:
+                    if self._nodes[n]['address'] == addr:
+                        return self._nodes[n]['drivers']  # this is an array
+                LOGGER.warning(f'{addr} not found in database.')
             else:
-                LOGGER.error(f'No nodes found in config')
-        except:
-            LOGGER.warning(f'nodeserver config has not yet been recieved.')
+                for n in self._nodes:
+                    nl.append(self._nodes[n])
+        except Exception as e:
+            LOGGER.warning(f'Failed to get node or driver list: {e}.')
 
         return nl
+
+    def getNodesFromDb(self, addr = None):
+        return self.db_getNodeDrivers(addr)
+    
+    def getNodeNameFromDb(self, addr):
+        try:
+            return self.getNodesFromDb([addr])[0]['name']
+        except:
+            return None
+
+    # remove all illegal characters from node name
+    def getValidName(self, name):
+        nname = bytes(name, 'utf-8').decode('utf-8','ignore')
+        return re.sub(r"[<>`~!@#$%^&*(){}[\]?/\\;:\"']+", "", name)
+
+    # remove all illegal characters from node address
+    def getValidAddress(self, name):
+        name = bytes(name, 'utf-8').decode('utf-8','ignore')
+        return re.sub(r"[<>`-~!@#$%^&*(){}[\]?/\\;:\"']+", "", name.lower()[:14])
+    def isNameValid(self, name):
+        rname = bytes(name, 'utf-8').decode('utf-8','ignore')
+        # Remove <>`~!@#$%^&*(){}[]?/\;:"'` characters from name
+        rname = re.sub(r"[<>`~!@#$%^&*(){}[\]?/\\;:\"']+", "", rname)
+        
+        if rname != name:
+            return False
+        return True
+
+    def isAddressValid(self, address):
+        rname = bytes(name, 'utf-8').decode('utf-8','ignore')
+        # Remove <>`~!@#$%^&*(){}[]?/\;:"'` characters from name
+        rname = re.sub(r"[<>`-~!@#$%^&*(){}[\]?/\\;:\"']+", "", rname.lower()[:14])
+
+        if rname != address:
+            return False
+        return True
 
     def getNodes(self):
         """
@@ -939,6 +1043,20 @@ class Interface(object):
                 'No node with address {}.'.format(address), exc_info=True)
             return None
 
+    def renameNode(self, address, newname):
+        """
+        Rename a node from the Node Server
+        """
+        LOGGER.info('Renaming node {}'.format(address))
+        message = {
+                'renamenode': [{
+                    'address': address,
+                    'name': newname
+                    }]
+        }
+
+        self.send(message, 'command')
+
     def delNode(self, address):
         """
         Delete a node from the NodeServer
@@ -954,9 +1072,12 @@ class Interface(object):
         }
         self.send(message, 'command')
 
-        """
-        TODO: Should this remove the node from _nodes?
-        """
+        # Delete node from internal list.
+        try:
+            if address in self.nodes_internal:
+                del self.nodes_internal[address]
+        except KeyError:
+            LOGGER.error('No node with address {}.'.format(address), exc_info=True)
 
     def updateProfile(self):
         """ Sends the latest profile files to the ISY """

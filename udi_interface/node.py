@@ -1,5 +1,6 @@
 import datetime as dt
 import time
+import json
 from copy import deepcopy
 from operator import itemgetter
 #from .polylogger import LOGGER
@@ -133,6 +134,16 @@ class Node(object):
 
     def status(self):
         self.reportDrivers()
+
+    def rename(self, newname):
+        message = {
+                'renamenode': [{
+                    'address': self.address,
+                    'name': newname
+                    }]
+        }
+
+        self.poly.send(message, 'command')
 
     def reportCmd(self, command, value=None, uom=None):
         message = {
